@@ -379,7 +379,52 @@ before declaring WHETHER it's a violation. This prevents:
 
 This doesn't make faking impossible, but it makes faking require the model to identify relevant passages in P and c_i (which IS evaluation) before producing a verdict. By the time the model has found the relevant passages, it has effectively performed the evaluation.
 
-### 4.6 What We Can and Cannot Prove
+### 4.6 Why Weighted Forced Attention Is Wrong
+
+An intuitive extension of forced attention is to weight it: allocate more compute to higher-priority constraints. A recently-changed rule gets 3 eval passes; a stable rule gets 1. Temporal context (freshness scores from PoTC) determines the weight. More weight = more passes = more attention.
+
+We considered this approach and rejected it for three reasons:
+
+**Reason 1: Blind spots from attention inequality.**
+If a recently-changed rule gets 9x the compute of a stable rule, the stable rule is relatively under-scrutinized. But "never share customer data" (unchanged for 6 months) is not less important than "pricing rule updated today." Weighting by recency creates a systematic bias toward new rules and against foundational ones. The foundational rules are often the most critical.
+
+**Reason 2: Redundancy doesn't fix competence.**
+Running the same model 3 times on the same constraint produces 3 copies of the same evaluation. If the model misunderstands what "pricing language" means, three passes yield three identical misunderstandings. Redundancy addresses random failure (network errors, parsing bugs). It does not address systematic failure (model incompetence on a specific constraint type). The failure mode we most need to catch is systematic, not random.
+
+**Reason 3: The protocol should not encode importance judgments.**
+The elegance of decomposition is uniformity: every constraint receives equal, isolated, forced attention. Importance is a judgment call that belongs to the principal (user), not the protocol. The moment the protocol decides "this rule matters more," it has assumed a responsibility that should remain with the human.
+
+**The correct architecture: uniform evaluation, weighted verification.**
+
+```
+EVALUATION (uniform):
+  Every constraint: exactly 1 forced eval pass
+  No weighting. No redundancy. Equal treatment.
+  
+  Temporal context injected INTO the evaluation:
+  - Stable rule: eval(payload, constraint)
+  - Changed rule: eval(payload, constraint, change_delta)
+    "Rule changed 2 hours ago from X to Y. Evaluate against Y.
+     Flag if payload would have passed under X."
+  
+  The model has more INFORMATION, not more PASSES.
+
+VERIFICATION (risk-proportional):
+  After evaluation, verification intensity scales with risk:
+  - Low risk (stable, unchanged): validate output format
+  - Medium risk (recently modified): validate + adversarial probe
+  - High risk (contradicted, critical): validate + probe + cross-model
+  - Extreme risk (first use of new rule): validate + probe + cross-model + escalate
+```
+
+This preserves three properties:
+1. **Uniformity**: every constraint receives identical evaluation treatment
+2. **Temporal awareness**: the model knows what changed and when (context enrichment)
+3. **Risk-proportional scrutiny**: verification scales with situational risk, not constraint importance
+
+The Merkle tree remains balanced (uniform depth at the eval level), with optional verification subtrees for high-risk constraints. Simpler to construct, simpler to verify, harder to game.
+
+### 4.7 What We Can and Cannot Prove
 
 ```
 WE CAN PROVE:
